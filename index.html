@@ -36,6 +36,10 @@ button {
   font-weight: bold;
   cursor: pointer;
 }
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
 input, textarea {
   width: 100%;
   padding: 13px;
@@ -52,10 +56,15 @@ nav {
   margin: 20px 0;
 }
 nav button { flex: 1; }
-.result { color: #ffb66e; white-space: pre-wrap; }
+.result {
+  color: #ffb66e;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
 </style>
 </head>
 <body>
+
 <header>
   <div class="logo">🍳 CookLab</div>
   <p>Sua cozinha. Seus experimentos. Suas descobertas.</p>
@@ -86,10 +95,18 @@ nav button { flex: 1; }
     <h2>🧪 Simulador culinário</h2>
     <div class="card">
       <p>O que você pretende mudar na receita?</p>
-      <textarea id="experiment" rows="4" placeholder="Ex: E se eu colocar 10 quilos de sal?"></textarea>
-      <button onclick="simulate()">Analisar experimento</button>
+
+      <textarea id="experiment" rows="4"
+        placeholder="Ex: E se eu colocar 10 quilos de sal?"></textarea>
+
+      <button id="analyzeButton" onclick="simulate()">
+        Analisar experimento
+      </button>
+
       <h3>Resultado</h3>
-      <div class="result" id="result">Seu resultado aparecerá aqui.</div>
+      <div class="result" id="result">
+        Seu resultado aparecerá aqui.
+      </div>
     </div>
   </section>
 
@@ -104,26 +121,62 @@ nav button { flex: 1; }
 
 <script>
 function show(page) {
-  ['home','simulator','recipes'].forEach(id => {
+  ['home', 'simulator', 'recipes'].forEach(id => {
     document.getElementById(id).hidden = id !== page;
   });
 }
 
-function simulate() {
+async function simulate() {
   const text = document.getElementById('experiment').value.trim();
   const result = document.getElementById('result');
+  const button = document.getElementById('analyzeButton');
 
   if (!text) {
     result.textContent = 'Descreva primeiro sua alteração.';
     return;
   }
 
-  result.textContent =
-    'Experimento recebido!\n\n' +
-    'Alteração: ' + text +
-    '\n\nO próximo passo será conectar nossa inteligência artificial para analisar os efeitos dessa mudança.';
+  button.disabled = true;
+  button.textContent = 'Analisando...';
+  result.textContent = '🧠 O CookLab está analisando seu experimento...';
+
+  try {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        message: text
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.details || data.error || 'Erro na comunicação com a IA.');
+    }
+
+    if (!data.reply) {
+      throw new Error('A IA retornou uma resposta vazia.');
+    }
+
+    result.textContent = data.reply;
+
+  } catch (error) {
+    console.error('Erro CookLab:', error);
+
+    result.textContent =
+      'Não foi possível analisar seu experimento.\n\n' +
+      'Detalhes: ' + error.message;
+
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Analisar experimento';
+  }
 }
 </script>
+
 </body>
 </html>
 
