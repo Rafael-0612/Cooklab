@@ -18,9 +18,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
   if (req.method === "GET" && url.pathname === "/") {
-    const filePath = path.join(__dirname, "index.html");
-
-    fs.readFile(filePath, (err, data) => {
+    fs.readFile(path.join(__dirname, "index.html"), (err, data) => {
       if (err) {
         res.writeHead(500);
         return res.end("Erro ao carregar o CookLab.");
@@ -41,7 +39,10 @@ const server = http.createServer(async (req, res) => {
       const apiKey = process.env.GEMINI_API_KEY;
 
       if (!apiKey) {
-        res.writeHead(500, { "Content-Type": "application/json" });
+        res.writeHead(500, {
+          "Content-Type": "application/json"
+        });
+
         return res.end(JSON.stringify({
           error: "Chave do Gemini não configurada."
         }));
@@ -53,7 +54,10 @@ const server = http.createServer(async (req, res) => {
         body += chunk;
 
         if (body.length > 20000) {
-          res.writeHead(413, { "Content-Type": "application/json" });
+          res.writeHead(413, {
+            "Content-Type": "application/json"
+          });
+
           return res.end(JSON.stringify({
             error: "Mensagem muito grande."
           }));
@@ -64,7 +68,10 @@ const server = http.createServer(async (req, res) => {
       const message = data.message || data.text;
 
       if (typeof message !== "string" || !message.trim()) {
-        res.writeHead(400, { "Content-Type": "application/json" });
+        res.writeHead(400, {
+          "Content-Type": "application/json"
+        });
+
         return res.end(JSON.stringify({
           error: "Envie uma mensagem válida."
         }));
@@ -81,16 +88,38 @@ const server = http.createServer(async (req, res) => {
           body: JSON.stringify({
             systemInstruction: {
               parts: [{
-                text: "Você é o CookLab, um assistente especialista em culinária. Responda sempre em português brasileiro. Interprete quantidades, proporções, ingredientes, receitas, substituições e situações culinárias. Faça cálculos quando necessário. Explique os efeitos de alterações nas quantidades dos ingredientes. Seja claro, útil e preciso. Quando faltar informação, peça esclarecimentos. Priorize sempre a segurança alimentar."
+                text: `Você é o CookLab, um assistente especialista em culinária.
+
+Responda sempre em português brasileiro.
+
+Sua função é analisar experimentos culinários, ingredientes, quantidades, proporções, substituições e receitas.
+
+Regras:
+1. Interprete cuidadosamente as quantidades informadas.
+2. Faça cálculos quando necessário.
+3. Explique o que acontece com a receita após cada alteração.
+4. Considere textura, sabor, consistência e resultado final.
+5. Explique as causas dos efeitos observados.
+6. Quando faltar informação, peça esclarecimentos.
+7. Não invente resultados ou certezas.
+8. Priorize a segurança alimentar.
+9. Organize respostas complexas em tópicos.
+10. Conclua todas as explicações sem encerrar frases pela metade.
+
+Seja detalhado quando a pergunta exigir uma análise aprofundada, mas evite repetições desnecessárias.`
               }]
             },
+
             contents: [{
               role: "user",
               parts: [{ text: message }]
             }],
+
             generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: 800
+              maxOutputTokens: 4000,
+              thinkingConfig: {
+                thinkingLevel: "LOW"
+              }
             }
           })
         }
@@ -111,20 +140,38 @@ const server = http.createServer(async (req, res) => {
         }));
       }
 
-      const reply = result.candidates?.[0]?.content?.parts
-        ?.map(part => part.text || "")
+      const candidate = result.candidates?.[0];
+
+      let reply = candidate?.content?.parts
+        ?.filter(part => !part.thought)
+        .map(part => part.text || "")
         .join("")
         .trim();
 
+      const finishReason = candidate?.finishReason || "UNKNOWN";
+
       if (!reply) {
-        throw new Error("O Gemini retornou uma resposta vazia.");
+        throw new Error(
+          "O Gemini não retornou uma resposta utilizável. Motivo: " +
+          finishReason
+        );
       }
+
+      if (finishReason === "MAX_TOKENS") {
+        reply += "\n\n⚠️ A análise foi interrompida pelo limite de geração. Tente solicitar a continuação.";
+      }
+
+      console.log("CookLab - resposta concluída:", finishReason);
 
       res.writeHead(200, {
         "Content-Type": "application/json; charset=utf-8"
       });
 
-      res.end(JSON.stringify({ reply }));
+      res.end(JSON.stringify({
+        reply,
+        finishReason,
+        truncated: finishReason === "MAX_TOKENS"
+      }));
 
     } catch (error) {
       console.error("Erro no servidor:", error);
@@ -135,7 +182,8 @@ const server = http.createServer(async (req, res) => {
         });
 
         res.end(JSON.stringify({
-          error: "Erro ao processar a mensagem."
+          error: "Erro ao processar a mensagem.",
+          details: error.message
         }));
       }
     }
