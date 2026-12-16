@@ -135,42 +135,118 @@ async function simulate() {
     result.textContent = 'Descreva primeiro sua alteração.';
     return;
   }
+try {
+  result.textContent = "Analisando seu experimento...";
+
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      message: text
+    })
+  });
+
+  if (!response.ok) {
+    let errorData = {};
+
+    try {
+      errorData = await response.json();
+    } catch {}
+
+    throw new Error(
+      errorData.details ||
+      errorData.error ||
+      'Erro na comunicação com a IA.'
+    );
+  }
+
+  if (!response.body) {
+    throw new Error('O navegador não recebeu o fluxo de resposta.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+
+  let buffer = "";
+  let fullReply = "";
+  let finishReason = "UNKNOWN";
+  let receivedText = false;
+
+  function processLine(line) {
+    if (!line.trim()) return;
+
+    const item = JSON.parse(line);
+
+    if (item.error) {
+      throw new Error(item.error);
+    }
+
+    if (item.finishReason) {
+      finishReason = item.finishReason;
+    }
+
+    if (item.text) {
+      receivedText = true;
+      fullReply += item.text;
+      result.textContent = fullReply;
+    }
+  }
+
+  while (true) {
+    const { value, done } = await reader.read();
+
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const line of lines) {
+      processLine(line);
+    }
+  }
+
+  buffer += decoder.decode();
+
+  if (buffer.trim()) {
+    processLine(buffer);
+  }
+
+  if (!receivedText || !fullReply.trim()) {
+    throw new Error('A IA retornou uma resposta vazia.');
+  }
+
+  if (finishReason === "MAX_TOKENS") {
+    result.textContent +=
+      "\n\n⚠️ A análise atingiu o limite de geração. Pode ser necessário solicitar uma continuação.";
+  }
+
+} catch (error) {
+  console.error('Erro CookLab:', error);
+
+  if (result.textContent && result.textContent !== "Analisando seu experimento...") {
+    result.textContent +=
+      "\n\n⚠️ A conexão foi interrompida. Parte da resposta pode estar incompleta.";
+  } else {
+    result.textContent =
+      'Não foi possível analisar seu experimento.\n\n' +
+      'Detalhes: ' + error.message;
+  }
+
+} finally {
+  button.disabled = false;
+  button.textContent = 'Analisar experimento';
+  }
+      
 
   button.disabled = true;
   button.textContent = 'Analisando...';
   result.textContent = '🧠 O CookLab está analisando seu experimento...';
 
-  try {
-    const response = await fetch('/api/chat', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        message: text
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.details || data.error || 'Erro na comunicação com a IA.');
-    }
-
-    if (!data.reply) {
-      throw new Error('A IA retornou uma resposta vazia.');
-    }
-
-    result.textContent = data.reply;
-
-  } catch (error) {
-    console.error('Erro CookLab:', error);
-
-    result.textContent =
-      'Não foi possível analisar seu experimento.\n\n' +
-      'Detalhes: ' + error.message;
-
-  } finally {
+  
     button.disabled = false;
     button.textContent = 'Analisar experimento';
   }
