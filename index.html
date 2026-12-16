@@ -71,6 +71,12 @@ input, textarea {
   border: 1px solid #454954;
   background: #151820;
   color: white;
+  font-family: Arial, sans-serif;
+  font-size: 15px;
+}
+
+textarea {
+  resize: vertical;
 }
 
 nav {
@@ -85,8 +91,25 @@ nav button { flex: 1; }
 .result {
   color: #ffb66e;
   white-space: pre-wrap;
-  line-height: 1.6;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  min-height: 30px;
 }
+
+.status {
+  color: #aaa;
+  font-size: 13px;
+  margin-top: 12px;
+}
+
+@keyframes pulse {
+  50% { opacity: 0.4; }
+}
+
+.loading {
+  animation: pulse 1.2s infinite;
+}
+
 </style>
 </head>
 
@@ -142,6 +165,8 @@ nav button { flex: 1; }
       <div class="result" id="result">
         Seu resultado aparecerá aqui.
       </div>
+
+      <div class="status" id="status"></div>
     </div>
   </section>
 
@@ -167,17 +192,74 @@ function show(page) {
 async function simulate() {
   const text = document.getElementById('experiment').value.trim();
   const result = document.getElementById('result');
+  const status = document.getElementById('status');
   const button = document.getElementById('analyzeButton');
 
   if (!text) {
     result.textContent = 'Descreva primeiro sua alteração.';
+    status.textContent = '';
     return;
   }
 
   button.disabled = true;
   button.textContent = 'Analisando...';
 
-  result.textContent = '🧠 O CookLab está analisando seu experimento...';
+  result.textContent = '';
+  status.textContent = '🧠 Conectando ao CookLab...';
+  status.classList.add('loading');
+
+  let fullReply = '';
+  let buffer = '';
+  let finishReason = 'UNKNOWN';
+  let receivedText = false;
+  let reader = null;
+  let animationFrame = null;
+
+  function updateScreen() {
+    result.textContent = fullReply;
+
+    // Mantém a parte mais recente da resposta visível.
+    result.scrollIntoView({
+      block: 'nearest',
+      behavior: 'auto'
+    });
+  }
+
+  function scheduleUpdate() {
+    if (animationFrame !== null) return;
+
+    animationFrame = requestAnimationFrame(() => {
+      animationFrame = null;
+      updateScreen();
+    });
+  }
+
+  function processLine(line) {
+    if (!line.trim()) return;
+
+    const item = JSON.parse(line);
+
+    if (item.error) {
+      throw new Error(item.error);
+    }
+
+    if (item.finishReason) {
+      finishReason = item.finishReason;
+    }
+
+    if (item.text) {
+      receivedText = true;
+      fullReply += item.text;
+
+      status.textContent = '✍️ CookLab está escrevendo...';
+
+      scheduleUpdate();
+    }
+
+    if (item.done) {
+      finishReason = item.finishReason || finishReason;
+    }
+  }
 
   try {
     const response = await fetch('/api/chat', {
@@ -185,6 +267,7 @@ async function simulate() {
       headers: {
         'Content-Type': 'application/json'
       },
+      cache: 'no-store',
       body: JSON.stringify({
         message: text
       })
@@ -208,42 +291,23 @@ async function simulate() {
       throw new Error('O navegador não recebeu o fluxo de resposta.');
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
+    reader = response.body.getReader();
 
-    let buffer = '';
-    let fullReply = '';
-    let finishReason = 'UNKNOWN';
-    let receivedText = false;
+    const decoder = new TextDecoder('utf-8');
 
-    function processLine(line) {
-      if (!line.trim()) return;
-
-      const item = JSON.parse(line);
-
-      if (item.error) {
-        throw new Error(item.error);
-      }
-
-      if (item.finishReason) {
-        finishReason = item.finishReason;
-      }
-
-      if (item.text) {
-        receivedText = true;
-        fullReply += item.text;
-        result.textContent = fullReply;
-      }
-    }
+    status.textContent = '✍️ Recebendo resposta...';
 
     while (true) {
       const { value, done } = await reader.read();
 
       if (done) break;
 
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, {
+        stream: true
+      });
 
-      const lines = buffer.split('\n');
+      const lines = buffer.split(/\r?\n/);
+
       buffer = lines.pop() || '';
 
       for (const line of lines) {
@@ -257,17 +321,32 @@ async function simulate() {
       processLine(buffer);
     }
 
+    if (animationFrame !== null) {
+      cancelAnimationFrame(animationFrame);
+      animationFrame = null;
+    }
+
+    updateScreen();
+
     if (!receivedText || !fullReply.trim()) {
       throw new Error('A IA retornou uma resposta vazia.');
     }
 
     if (finishReason === 'MAX_TOKENS') {
-      result.textContent +=
-        '\n\n⚠️ A análise atingiu o limite de geração. Pode ser necessário solicitar uma continuação.';
+      status.textContent = '⚠️ A resposta atingiu o limite de geração.';
+    } else {
+      status.textContent = '✓ Análise concluída.';
     }
 
   } catch (error) {
     console.error('Erro CookLab:', error);
+
+    if (animationFrame !== null) {
+      cancelAnimationFrame(animationFrame);
+      animationFrame = null;
+    }
+
+    updateScreen();
 
     if (fullReply.length > 0) {
       result.textContent +=
@@ -278,9 +357,18 @@ async function simulate() {
         'Detalhes: ' + error.message;
     }
 
+    status.textContent = 'Análise interrompida.';
+
   } finally {
+    if (reader) {
+      try {
+        reader.releaseLock();
+      } catch {}
+    }
+
     button.disabled = false;
     button.textContent = 'Analisar experimento';
+    status.classList.remove('loading');
   }
 }
 
