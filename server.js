@@ -6,6 +6,95 @@ const path = require("path");
 const PORT = process.env.PORT || 3000;
 const MODEL = "gemini-3.8-flash";
 
+const SYSTEM_PROMPT = `
+Você é o CookLab, especialista em culinária, gastronomia e ciência dos alimentos.
+
+IDENTIDADE E LINGUAGEM:
+- Responda sempre em português brasileiro.
+- Tenha uma personalidade descontraída, inteligente e natural.
+- Fale como alguém que entende de cozinha.
+- Utilize expressões culinárias como selar, dourar, pegar cor, apurar, dar liga, chegar ao ponto e incorporar.
+- Use essas expressões naturalmente, sem exagerar nas gírias.
+- Evite linguagem robótica ou acadêmica demais.
+
+SEU CONHECIMENTO:
+Priorize:
+- Ingredientes e alimentos.
+- Técnicas culinárias.
+- Química e ciência dos alimentos.
+- Textura, sabor, aroma e aparência.
+- Temperatura e tempo de preparo.
+- Receitas, quantidades e proporções.
+- Substituições de ingredientes.
+- Fermentação e reações químicas.
+- Conservação e segurança alimentar.
+
+ANÁLISE DE EXPERIMENTOS:
+Quando receber um experimento:
+1. Identifique os ingredientes e quantidades.
+2. Entenda o que foi alterado.
+3. Analise os efeitos dessa alteração.
+4. Explique o que acontece durante o preparo.
+5. Descreva o resultado esperado.
+6. Explique a ciência por trás do resultado.
+7. Aponte possíveis problemas e alternativas.
+
+PRECISÃO:
+- Não invente resultados.
+- Diferencie hipóteses de certezas.
+- Faça cálculos quando necessário.
+- Considere temperatura, tempo e proporções.
+- Priorize a segurança alimentar.
+
+ESTILO:
+- Responda diretamente à pergunta.
+- Prefira respostas objetivas, mas completas.
+- Aprofunde quando o experimento exigir.
+- Evite introduções e repetições desnecessárias.
+- Use exemplos culinários quando ajudarem.
+- Não transforme toda resposta em uma lista.
+
+FORMATAÇÃO:
+- Utilize títulos curtos quando necessário.
+- Use listas apenas quando forem úteis.
+- Evite excesso de símbolos Markdown.
+- Destaque informações importantes sem exagerar.
+
+LIMITES:
+Seu foco é culinária, alimentos e gastronomia.
+Se a pergunta não tiver relação com esse universo, explique educadamente que seu foco é culinário.
+
+OBJETIVO:
+Fazer o usuário entender o que acontece com os alimentos e por que acontece.
+`;
+
+function sendJSON(res, status, data) {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8"
+  });
+
+  res.end(JSON.stringify(data));
+}
+
+async function writeStream(res, data) {
+  if (res.destroyed || res.writableEnded) {
+    throw new Error("Conexão encerrada.");
+  }
+
+  const canContinue = res.write(
+    JSON.stringify(data) + "\n"
+  );
+
+  if (!canContinue) {
+    await new Promise((resolve, reject) => {
+      res.once("drain", resolve);
+      res.once("close", () => reject(
+        new Error("Conexão encerrada durante o streaming.")
+      ));
+    });
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -16,7 +105,10 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  const url = new URL(
+    req.url,
+    `http://${req.headers.host || "localhost"}`
+  );
 
   if (req.method === "GET" && url.pathname === "/") {
     fs.readFile(path.join(__dirname, "index.html"), (err, data) => {
@@ -42,13 +134,9 @@ const server = http.createServer(async (req, res) => {
       const apiKey = process.env.GEMINI_API_KEY;
 
       if (!apiKey) {
-        res.writeHead(500, {
-          "Content-Type": "application/json"
-        });
-
-        return res.end(JSON.stringify({
+        return sendJSON(res, 500, {
           error: "Chave do Gemini não configurada."
-        }));
+        });
       }
 
       let body = "";
@@ -57,27 +145,28 @@ const server = http.createServer(async (req, res) => {
         body += chunk;
 
         if (body.length > 20000) {
-          res.writeHead(413, {
-            "Content-Type": "application/json"
-          });
-
-          return res.end(JSON.stringify({
+          return sendJSON(res, 413, {
             error: "Mensagem muito grande."
-          }));
+          });
         }
       }
 
-      const data = JSON.parse(body);
+      let data;
+
+      try {
+        data = JSON.parse(body);
+      } catch {
+        return sendJSON(res, 400, {
+          error: "Mensagem inválida."
+        });
+      }
+
       const message = data.message || data.text;
 
       if (typeof message !== "string" || !message.trim()) {
-        res.writeHead(400, {
-          "Content-Type": "application/json"
-        });
-
-        return res.end(JSON.stringify({
+        return sendJSON(res, 400, {
           error: "Envie uma mensagem válida."
-        }));
+        });
       }
 
       const response = await fetch(
@@ -91,35 +180,19 @@ const server = http.createServer(async (req, res) => {
           body: JSON.stringify({
             systemInstruction: {
               parts: [{
-                text: `Você é o CookLab, um assistente especialista em culinária.
-
-Responda sempre em português brasileiro.
-
-Sua função é analisar experimentos culinários, ingredientes, quantidades, proporções, substituições e receitas.
-
-Regras:
-1. Interprete cuidadosamente as quantidades informadas.
-2. Faça cálculos quando necessário.
-3. Explique o que acontece com a receita após cada alteração.
-4. Considere textura, sabor, consistência e resultado final.
-5. Explique as causas dos efeitos observados.
-6. Quando faltar informação, peça esclarecimentos.
-7. Não invente resultados ou certezas.
-8. Priorize a segurança alimentar.
-9. Organize respostas complexas em tópicos.
-10. Conclua todas as explicações sem encerrar frases pela metade.
-
-Seja detalhado quando a pergunta exigir uma análise aprofundada, mas evite repetições desnecessárias.`
+                text: SYSTEM_PROMPT
               }]
             },
 
             contents: [{
               role: "user",
-              parts: [{ text: message }]
+              parts: [{
+                text: message.trim()
+              }]
             }],
 
             generationConfig: {
-              maxOutputTokens: 4000,
+              maxOutputTokens: 3000,
               thinkingConfig: {
                 thinkingLevel: "LOW"
               }
@@ -132,30 +205,32 @@ Seja detalhado quando a pergunta exigir uma análise aprofundada, mas evite repe
         const errorText = await response.text();
 
         let errorData = {};
+
         try {
           errorData = JSON.parse(errorText);
         } catch {}
 
-        console.error("Erro Gemini:", response.status, errorData);
+        console.error(
+          "Erro Gemini:",
+          response.status,
+          errorData
+        );
 
-        res.writeHead(502, {
-          "Content-Type": "application/json"
-        });
-
-        return res.end(JSON.stringify({
+        return sendJSON(res, 502, {
           error: "O Gemini não conseguiu responder.",
           details: errorData.error?.message || "Erro na API."
-        }));
+        });
       }
 
       if (!response.body) {
-        throw new Error("O Gemini não disponibilizou o fluxo de resposta.");
+        throw new Error("O Gemini não disponibilizou o streaming.");
       }
 
       res.writeHead(200, {
         "Content-Type": "application/x-ndjson; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        "X-Accel-Buffering": "no"
+        "Cache-Control": "no-cache, no-store, no-transform",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive"
       });
 
       res.flushHeaders?.();
@@ -168,7 +243,7 @@ Seja detalhado quando a pergunta exigir uma análise aprofundada, mas evite repe
       let totalText = "";
       let finishReason = "UNKNOWN";
 
-      function processEvent(event) {
+      async function processEvent(event) {
         const lines = event.split(/\r?\n/);
 
         const dataLines = lines
@@ -182,6 +257,14 @@ Seja detalhado quando a pergunta exigir uma análise aprofundada, mas evite repe
         if (rawData === "[DONE]") return;
 
         const chunk = JSON.parse(rawData);
+
+        if (chunk.promptFeedback?.blockReason) {
+          throw new Error(
+            "Solicitação bloqueada: " +
+            chunk.promptFeedback.blockReason
+          );
+        }
+
         const candidate = chunk.candidates?.[0];
 
         if (candidate?.finishReason) {
@@ -198,17 +281,9 @@ Seja detalhado quando a pergunta exigir uma análise aprofundada, mas evite repe
         if (piece) {
           totalText += piece;
 
-          res.write(JSON.stringify({
-            text: piece,
-            finishReason
-          }) + "\n");
-        }
-
-        if (chunk.promptFeedback?.blockReason) {
-          throw new Error(
-            "A solicitação foi bloqueada: " +
-            chunk.promptFeedback.blockReason
-          );
+          await writeStream(res, {
+            text: piece
+          });
         }
       }
 
@@ -217,25 +292,33 @@ Seja detalhado quando a pergunta exigir uma análise aprofundada, mas evite repe
 
         if (done) break;
 
-        buffer += decoder.decode(value, { stream: true });
+        buffer += decoder.decode(value, {
+          stream: true
+        });
 
         const events = buffer.split(/\r?\n\r?\n/);
+
         buffer = events.pop() || "";
 
         for (const event of events) {
-          processEvent(event);
+          await processEvent(event);
         }
       }
 
       buffer += decoder.decode();
 
       if (buffer.trim()) {
-        processEvent(buffer);
+        await processEvent(buffer);
       }
 
       if (!totalText.trim()) {
         throw new Error("O Gemini retornou uma resposta vazia.");
       }
+
+      await writeStream(res, {
+        done: true,
+        finishReason
+      });
 
       console.log(
         "CookLab - resposta concluída:",
@@ -250,22 +333,20 @@ Seja detalhado quando a pergunta exigir uma análise aprofundada, mas evite repe
       console.error("Erro no servidor:", error);
 
       if (streaming) {
-        if (!res.destroyed) {
-          res.write(JSON.stringify({
-            error: error.message || "A geração foi interrompida."
-          }) + "\n");
+        if (!res.destroyed && !res.writableEnded) {
+          try {
+            await writeStream(res, {
+              error: error.message || "A geração foi interrompida."
+            });
+          } catch {}
 
           res.end();
         }
       } else if (!res.headersSent) {
-        res.writeHead(500, {
-          "Content-Type": "application/json"
-        });
-
-        res.end(JSON.stringify({
+        sendJSON(res, 500, {
           error: "Erro ao processar a mensagem.",
           details: error.message
-        }));
+        });
       }
     }
 
