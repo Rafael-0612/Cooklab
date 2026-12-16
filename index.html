@@ -1,32 +1,53 @@
+
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>CookLab</title>
+
 <style>
 * { box-sizing: border-box; }
+
 body {
   margin: 0;
   font-family: Arial, sans-serif;
   background: #111318;
   color: white;
 }
+
 header {
   padding: 22px;
   background: #1b1e25;
   border-bottom: 1px solid #30343d;
 }
-.logo { color: #ff9d38; font-size: 27px; font-weight: bold; }
-header p { color: #aaa; margin-bottom: 0; }
-main { padding: 20px; max-width: 750px; margin: auto; }
+
+.logo {
+  color: #ff9d38;
+  font-size: 27px;
+  font-weight: bold;
+}
+
+header p {
+  color: #aaa;
+  margin-bottom: 0;
+}
+
+main {
+  padding: 20px;
+  max-width: 750px;
+  margin: auto;
+}
+
 h2 { margin-top: 28px; }
+
 .card {
   background: #20242d;
   padding: 18px;
   border-radius: 14px;
   margin: 14px 0;
 }
+
 button {
   background: #ff9635;
   color: #171717;
@@ -36,10 +57,12 @@ button {
   font-weight: bold;
   cursor: pointer;
 }
+
 button:disabled {
   opacity: 0.6;
   cursor: wait;
 }
+
 input, textarea {
   width: 100%;
   padding: 13px;
@@ -49,13 +72,16 @@ input, textarea {
   background: #151820;
   color: white;
 }
+
 nav {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
   margin: 20px 0;
 }
+
 nav button { flex: 1; }
+
 .result {
   color: #ffb66e;
   white-space: pre-wrap;
@@ -63,6 +89,7 @@ nav button { flex: 1; }
 }
 </style>
 </head>
+
 <body>
 
 <header>
@@ -71,6 +98,7 @@ nav button { flex: 1; }
 </header>
 
 <main>
+
   <nav>
     <button onclick="show('home')">Início</button>
     <button onclick="show('simulator')">Simulador</button>
@@ -79,11 +107,13 @@ nav button { flex: 1; }
 
   <section id="home">
     <h2>Bem-vindo ao CookLab!</h2>
+
     <div class="card">
       <h3>🧪 Laboratório culinário</h3>
       <p>Experimente combinações, altere ingredientes e descubra como suas receitas podem mudar.</p>
       <button onclick="show('simulator')">Experimentar agora</button>
     </div>
+
     <div class="card">
       <h3>📖 Explore receitas</h3>
       <p>Descubra novas ideias para sua cozinha.</p>
@@ -93,17 +123,22 @@ nav button { flex: 1; }
 
   <section id="simulator" hidden>
     <h2>🧪 Simulador culinário</h2>
+
     <div class="card">
       <p>O que você pretende mudar na receita?</p>
 
-      <textarea id="experiment" rows="4"
-        placeholder="Ex: E se eu colocar 10 quilos de sal?"></textarea>
+      <textarea
+        id="experiment"
+        rows="4"
+        placeholder="Ex: E se eu colocar 10 quilos de sal?"
+      ></textarea>
 
       <button id="analyzeButton" onclick="simulate()">
         Analisar experimento
       </button>
 
       <h3>Resultado</h3>
+
       <div class="result" id="result">
         Seu resultado aparecerá aqui.
       </div>
@@ -112,14 +147,17 @@ nav button { flex: 1; }
 
   <section id="recipes" hidden>
     <h2>📖 Receitas</h2>
+
     <div class="card">
       <h3>Espaço de receitas</h3>
       <p>Em breve você poderá publicar e descobrir receitas da comunidade.</p>
     </div>
   </section>
+
 </main>
 
 <script>
+
 function show(page) {
   ['home', 'simulator', 'recipes'].forEach(id => {
     document.getElementById(id).hidden = id !== page;
@@ -135,125 +173,118 @@ async function simulate() {
     result.textContent = 'Descreva primeiro sua alteração.';
     return;
   }
-try {
-  result.textContent = "Analisando seu experimento...";
-
-  const response = await fetch('/api/chat', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      message: text
-    })
-  });
-
-  if (!response.ok) {
-    let errorData = {};
-
-    try {
-      errorData = await response.json();
-    } catch {}
-
-    throw new Error(
-      errorData.details ||
-      errorData.error ||
-      'Erro na comunicação com a IA.'
-    );
-  }
-
-  if (!response.body) {
-    throw new Error('O navegador não recebeu o fluxo de resposta.');
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-
-  let buffer = "";
-  let fullReply = "";
-  let finishReason = "UNKNOWN";
-  let receivedText = false;
-
-  function processLine(line) {
-    if (!line.trim()) return;
-
-    const item = JSON.parse(line);
-
-    if (item.error) {
-      throw new Error(item.error);
-    }
-
-    if (item.finishReason) {
-      finishReason = item.finishReason;
-    }
-
-    if (item.text) {
-      receivedText = true;
-      fullReply += item.text;
-      result.textContent = fullReply;
-    }
-  }
-
-  while (true) {
-    const { value, done } = await reader.read();
-
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
-
-    for (const line of lines) {
-      processLine(line);
-    }
-  }
-
-  buffer += decoder.decode();
-
-  if (buffer.trim()) {
-    processLine(buffer);
-  }
-
-  if (!receivedText || !fullReply.trim()) {
-    throw new Error('A IA retornou uma resposta vazia.');
-  }
-
-  if (finishReason === "MAX_TOKENS") {
-    result.textContent +=
-      "\n\n⚠️ A análise atingiu o limite de geração. Pode ser necessário solicitar uma continuação.";
-  }
-
-} catch (error) {
-  console.error('Erro CookLab:', error);
-
-  if (result.textContent && result.textContent !== "Analisando seu experimento...") {
-    result.textContent +=
-      "\n\n⚠️ A conexão foi interrompida. Parte da resposta pode estar incompleta.";
-  } else {
-    result.textContent =
-      'Não foi possível analisar seu experimento.\n\n' +
-      'Detalhes: ' + error.message;
-  }
-
-} finally {
-  button.disabled = false;
-  button.textContent = 'Analisar experimento';
-  }
-      
 
   button.disabled = true;
   button.textContent = 'Analisando...';
+
   result.textContent = '🧠 O CookLab está analisando seu experimento...';
 
-  
+  try {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        message: text
+      })
+    });
+
+    if (!response.ok) {
+      let errorData = {};
+
+      try {
+        errorData = await response.json();
+      } catch {}
+
+      throw new Error(
+        errorData.details ||
+        errorData.error ||
+        'Erro na comunicação com a IA.'
+      );
+    }
+
+    if (!response.body) {
+      throw new Error('O navegador não recebeu o fluxo de resposta.');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+
+    let buffer = '';
+    let fullReply = '';
+    let finishReason = 'UNKNOWN';
+    let receivedText = false;
+
+    function processLine(line) {
+      if (!line.trim()) return;
+
+      const item = JSON.parse(line);
+
+      if (item.error) {
+        throw new Error(item.error);
+      }
+
+      if (item.finishReason) {
+        finishReason = item.finishReason;
+      }
+
+      if (item.text) {
+        receivedText = true;
+        fullReply += item.text;
+        result.textContent = fullReply;
+      }
+    }
+
+    while (true) {
+      const { value, done } = await reader.read();
+
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+
+    buffer += decoder.decode();
+
+    if (buffer.trim()) {
+      processLine(buffer);
+    }
+
+    if (!receivedText || !fullReply.trim()) {
+      throw new Error('A IA retornou uma resposta vazia.');
+    }
+
+    if (finishReason === 'MAX_TOKENS') {
+      result.textContent +=
+        '\n\n⚠️ A análise atingiu o limite de geração. Pode ser necessário solicitar uma continuação.';
+    }
+
+  } catch (error) {
+    console.error('Erro CookLab:', error);
+
+    if (fullReply.length > 0) {
+      result.textContent +=
+        '\n\n⚠️ A conexão foi interrompida. Parte da resposta pode estar incompleta.';
+    } else {
+      result.textContent =
+        'Não foi possível analisar seu experimento.\n\n' +
+        'Detalhes: ' + error.message;
+    }
+
+  } finally {
     button.disabled = false;
     button.textContent = 'Analisar experimento';
   }
 }
+
 </script>
 
 </body>
 </html>
-
-HTML
