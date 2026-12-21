@@ -3,7 +3,11 @@ const fs = require("fs");
 const path = require("path");
 
 const PORT = process.env.PORT || 3000;
-const MODEL = "gemini-3.8-flash";
+
+// Primeiro modelo = principal. Os seguintes são reservas, usados se o principal estiver sobrecarregado.
+const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
+const ATTEMPTS_PER_MODEL = 2;
+const WAIT_BETWEEN_ATTEMPTS_MS = 1500;
 
 const SYSTEM_PROMPT = `
 Você é o CookLab, especialista em culinária, gastronomia e ciência dos alimentos.
@@ -73,6 +77,99 @@ function sendJSON(res, status, data) {
   });
 
   res.end(JSON.stringify(data));
+}
+
+function wait(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// Tenta o modelo principal e, se ele falhar, tenta de novo e depois usa os modelos reserva.
+// Devolve { response } se algum funcionou, ou { error } com a última mensagem de erro.
+async function callGemini(apiKey, message) {
+  let lastError = "Erro na API.";
+
+  for (const model of MODELS) {
+    for (let attempt = 1; attempt <= ATTEMPTS_PER_MODEL; attempt++) {
+      const generationConfig = {
+        maxOutputTokens: 3000
+      };
+
+      // thinkingLevel só no modelo principal, para não quebrar o modelo reserva.
+      if (model === MODELS[0]) {
+        generationConfig.thinkingConfig = {
+          thinkingLevel: "LOW"
+        };
+      }
+
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey
+          },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{
+                text: SYSTEM_PROMPT
+              }]
+            },
+
+            contents: [{
+              role: "user",
+              parts: [{
+                text: message
+              }]
+            }],
+
+            generationConfig
+          })
+        }
+      );
+
+      if (response.ok) {
+        console.log(
+          `Gemini respondeu: ${response.status} | modelo: ${model} | tentativa: ${attempt}`
+        );
+
+        return { response };
+      }
+
+      const errorText = await response.text();
+
+      let errorData = {};
+
+      try {
+        errorData = JSON.parse(errorText);
+      } catch {}
+
+      console.error(
+        `Erro Gemini | modelo: ${model} | tentativa: ${attempt} |`,
+        response.status,
+        errorData
+      );
+
+      lastError = errorData.error?.message || "Erro na API.";
+
+      // Chave inválida ou sem permissão: trocar de modelo não resolve.
+      if (response.status === 401 || response.status === 403) {
+        return { error: lastError };
+      }
+
+      // Pedido recusado ou modelo inexistente: repetir não adianta, passa para o próximo modelo.
+      if (response.status === 400 || response.status === 404) {
+        break;
+      }
+
+      // Sobrecarga (503), limite (429) ou erro do Google (500): espera um pouco e tenta de novo.
+      if (attempt < ATTEMPTS_PER_MODEL) {
+        await wait(WAIT_BETWEEN_ATTEMPTS_MS);
+      }
+    }
+  }
+
+  return { error: lastError };
 }
 
 async function writeStream(res, data) {
@@ -168,62 +265,18 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      console.log("Pergunta recebida"); // debug 1
+      console.log("Pergunta recebida");
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:streamGenerateContent?alt=sse`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey
-          },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{
-                text: SYSTEM_PROMPT
-              }]
-            },
+      const result = await callGemini(apiKey, message.trim());
 
-            contents: [{
-              role: "user",
-              parts: [{
-                text: message.trim()
-              }]
-            }],
-
-            generationConfig: {
-              maxOutputTokens: 3000,
-              thinkingConfig: {
-                thinkingLevel: "LOW"
-              }
-            }
-          })
-        }
-      );
-
-      if (!response.ok) {
-        const errorText = await response.text();
-
-        let errorData = {};
-
-        try {
-          errorData = JSON.parse(errorText);
-        } catch {}
-
-        console.error(
-          "Erro Gemini:",
-          response.status,
-          errorData
-        );
-
+      if (!result.response) {
         return sendJSON(res, 502, {
           error: "O Gemini não conseguiu responder.",
-          details: errorData.error?.message || "Erro na API."
+          details: result.error
         });
       }
 
-      console.log("Gemini respondeu:", response.status); // debug 2
+      const response = result.response;
 
       if (!response.body) {
         throw new Error("O Gemini não disponibilizou o streaming.");
@@ -282,7 +335,7 @@ const server = http.createServer(async (req, res) => {
           .join("");
 
         if (piece) {
-          console.log("Trecho recebido:", piece.length); // debug 3
+          console.log("Trecho recebido:", piece.length);
 
           totalText += piece;
 
