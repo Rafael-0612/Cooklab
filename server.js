@@ -1,4 +1,3 @@
-
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -169,6 +168,8 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
+      console.log("Pergunta recebida"); // debug 1
+
       const response = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:streamGenerateContent?alt=sse`,
         {
@@ -221,6 +222,8 @@ const server = http.createServer(async (req, res) => {
           details: errorData.error?.message || "Erro na API."
         });
       }
+
+      console.log("Gemini respondeu:", response.status); // debug 2
 
       if (!response.body) {
         throw new Error("O Gemini não disponibilizou o streaming.");
@@ -279,6 +282,8 @@ const server = http.createServer(async (req, res) => {
           .join("");
 
         if (piece) {
+          console.log("Trecho recebido:", piece.length); // debug 3
+
           totalText += piece;
 
           await writeStream(res, {
